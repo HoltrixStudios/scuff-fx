@@ -35,7 +35,7 @@ Remove All gives you your old material back.
 
 ## Good to know
 
-Needs Blender 5.0 or newer. Free, nothing locked, for personal and commercial work. License: GPL 3.0 or later.
+Needs Blender 5.0 or newer. Free. License: GPL 3.0 or later.
 
 ## Pictures
 
