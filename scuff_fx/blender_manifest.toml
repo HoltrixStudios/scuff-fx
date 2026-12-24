@@ -1,0 +1,24 @@
+schema_version = "1.0.0"
+
+id = "scuff_fx"
+version = "1.0.0"
+name = "Scuff FX"
+tagline = "Fingerprints, scratches, dust and wear on any object"
+maintainer = "Polyember"
+website = "https://polyember.com"
+type = "add-on"
+
+tags = ["Material", "Render"]
+
+blender_version_min = "5.0.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+
+[build]
+paths_exclude_pattern = [
+  ".*",
+  "__pycache__/",
+  "*.blend[1-9]",
+  "*.bak*",
+  "*.zip",
+]
