@@ -41,4 +41,6 @@ Needs Blender 5.0 or newer. Free. License: GPL 3.0 or later.
 
 ![Scuff FX](images/scuff_fx_02.jpg)
 
+![Scuff FX](images/scuff_fx_03.jpg)
+
 More add-ons: https://polyember.com
