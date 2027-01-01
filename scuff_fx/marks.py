@@ -71,6 +71,9 @@ def _curve_owners(tree):
         return
     acts = [ad.action] + [s.action for t in ad.nla_tracks for s in t.strips]
     for act in {a for a in acts if a}:
+        if not hasattr(act, "layers"):                       # before Blender 4.4
+            yield from act.fcurves
+            continue
         for layer in act.layers:
             for strip in layer.strips:
                 for bag in getattr(strip, "channelbags", ()):
@@ -843,9 +846,24 @@ def own(obj):
         build(obj)
 
 
+NODELESS = bpy.app.version < (5, 0, 0)                       # there a material can have its nodes switched off, or none at all
+
+
 def _surface(mat):
-    t = mat.node_tree
+    t = mat.node_tree if not NODELESS or mat.use_nodes else None
     return t is not None and any(n.type == "OUTPUT_MATERIAL" and n.inputs["Surface"].is_linked for n in t.nodes)
+
+
+def _blank(m=None):
+    """A plain new material to put the marks on. If m shows a colour without nodes it gets the same one."""
+    new = bpy.data.materials.new("ScuffFX")
+    if NODELESS:
+        new.use_nodes = True
+        if m and not m.use_nodes:
+            n = next(n for n in new.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+            for k, v in (("Base Color", m.diffuse_color), ("Metallic", m.metallic), ("Roughness", m.roughness)):
+                n.inputs[k].default_value = v
+    return new
 
 
 def used_slots(obj, dg):
@@ -886,11 +904,11 @@ def dress(obj, used, only_active=False):
         m = s.material
         if i not in use or m and m.scuff_fx.on:
             continue
-        if m and not _surface(m) and any(n.type == "OUTPUT_MATERIAL" and n.inputs["Volume"].is_linked for n in m.node_tree.nodes):
+        if m and not _surface(m) and m.node_tree and any(n.type == "OUTPUT_MATERIAL" and n.inputs["Volume"].is_linked for n in m.node_tree.nodes):
             notes.append(f"{m.name} is smoke or fog, it has no surface to mark")
             continue
         blank = m is None or not _surface(m)
-        cp = bpy.data.materials.new("ScuffFX") if blank else m.copy()
+        cp = _blank(m) if blank else m.copy()
         cp.name = f"ScuffFX {m.name if m else obj.name}"
         if cp.asset_data:
             cp.asset_clear()
@@ -920,7 +938,7 @@ def undress(obj):
             mine = m.copy() if _others(obj, [m]) else m
             strip(mine.node_tree)
             if info.blank:
-                base = bpy.data.materials.new("ScuffFX Compare")
+                base = _blank(orig)
                 edited = not same_material(mine, base)
                 _throw(base)
             else:

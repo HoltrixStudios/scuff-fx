@@ -358,7 +358,7 @@ class SCUFF_OT_view(bpy.types.Operator):
 
 # ---------------------------------------------------------------- panel
 
-FULL = ("Too much for this material.", "Blender 5.0 and 5.1 may render it wrong.", "Remove a look, or use Blender 5.2.")
+FULL = ("Too much for this material.", "Blender 5.0 and 5.1 may render it wrong." if bpy.app.version >= (5, 0, 0) else "Blender 4 may render it wrong.", "Remove a look, or use Blender 5.2.")
 FULL_EEVEE = ("Too much for EEVEE.", "The object may turn pink.", "Remove a look, or use Cycles.")
 
 
@@ -450,7 +450,7 @@ class SCUFF_PT_foot(bpy.types.Panel):
     bl_options = {"HIDE_HEADER"}
 
     def draw(self, context):
-        self.layout.operator("wm.url_open", text="More add-ons", icon="URL", emboss=False).url = "https://polyember.com"
+        self.layout.operator("wm.url_open", text="More add-ons", icon="URL").url = "https://polyember.com/?s=addon-scuff_fx-site#addons"
 
 
 # ---------------------------------------------------------------- the marks-only view never gets into a render or a file
