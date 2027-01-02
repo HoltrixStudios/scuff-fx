@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "scuff_fx"
-version = "1.0.1"
+version = "1.0.2"
 name = "Scuff FX"
 tagline = "Fingerprints, scratches, dust and wear on any object"
 maintainer = "Polyember"

@@ -54,6 +54,9 @@ def _empty(ids):
     while True:                                              # what is only used by something deleted here comes free in the next round
         left |= {t for t in bpy.data.node_groups if t.get(TAG) in {"inner", "look"}}
         free = {i for i in left if i.users - (1 if i.use_fake_user and isinstance(i, bpy.types.NodeTree) else 0) <= 0}
+        if left and bpy.app.version < (5, 0, 0):             # the number of users stays too high there once an object was duplicated: look up who it is
+            real = bpy.data.user_map(subset=left)
+            free |= {i for i in left if not real.get(i) and (isinstance(i, bpy.types.NodeTree) or not i.use_fake_user)}
         if not free:
             break
         left -= free
@@ -65,24 +68,107 @@ def _empty(ids):
 
 # ---------------------------------------------------------------- animation of node values
 
+def _bags(act, slot):
+    """What holds the curves of an action. Since Blender 4.4 one action can hold those of others too, each in a slot of its own."""
+    if not hasattr(act, "layers"):                           # before Blender 4.4
+        return [act]
+    return [b for layer in act.layers for strip in layer.strips for b in getattr(strip, "channelbags", ()) if b.slot_handle == slot]
+
+
+def _curves(act, slot):
+    return [c for b in _bags(act, slot) for c in b.fcurves]
+
+
 def _curve_owners(tree):
-    ad = tree.animation_data
-    if ad is None:
-        return
-    acts = [ad.action] + [s.action for t in ad.nla_tracks for s in t.strips]
-    for act in {a for a in acts if a}:
-        if not hasattr(act, "layers"):                       # before Blender 4.4
-            yield from act.fcurves
-            continue
-        for layer in act.layers:
-            for strip in layer.strips:
-                for bag in getattr(strip, "channelbags", ()):
-                    yield from bag.fcurves
+    """The curves of this tree (or object)."""
+    for act, slot in {_plays(u) for u in _uses(tree.animation_data)}:
+        yield from _curves(act, slot)
 
 
 def animated(tree):
     ad = tree.animation_data
     return set() if ad is None else {c.data_path for c in _curve_owners(tree)} | {d.data_path for d in ad.drivers}
+
+
+def _motion(x):
+    """The curves and drivers of a tree or material, to compare them with those of another one."""
+    ad, out = x.animation_data, set()
+    if ad is None:
+        return out
+    for c in _curve_owners(x):
+        keys = [(tuple(k.co), tuple(k.handle_left), tuple(k.handle_right), k.interpolation, k.easing) for k in c.keyframe_points]
+        out.add((c.data_path, c.array_index, c.mute, c.extrapolation, str(keys), str([_props(m, {"active", "show_expanded"}) for m in c.modifiers])))
+    for c in ad.drivers:
+        d = c.driver                                         # what a driver reads from its own material is another one in the copy
+        reads = [(v.name, v.type, [(t.id.name_full if t.id and t.id_type not in {"MATERIAL", "NODETREE"} else "", t.data_path) for t in v.targets]) for v in d.variables]
+        out.add((c.data_path, c.array_index, c.mute, d.type, d.expression, str(reads)))
+    return out
+
+
+def _plays(u):
+    """Action and slot of an animation data block or an NLA strip."""
+    return u.action, getattr(u, "action_slot_handle", 0)
+
+
+def _uses(ad):
+    return [] if ad is None else [u for u in [ad] + [s for t in ad.nla_tracks for s in t.strips] if u.action]
+
+
+def _shared(act, slot, tree):
+    """Does anything but this tree play this action (and slot)?"""
+    for x in bpy.data.user_map(subset={act})[act]:
+        for y in (x, getattr(x, "node_tree", None)):
+            if y is not None and y != tree and any(_plays(u) == (act, slot) for u in _uses(getattr(y, "animation_data", None))):
+                return True
+    return False
+
+
+def _own_curves(tree, paths):
+    """Curves of these inputs are about to move. Where another material plays them too, this tree first gets its own action, in the NLA as well."""
+    ad, new = tree.animation_data, {}
+    for u in _uses(ad):
+        act, slot = _plays(u)
+        if act not in new:
+            if not any(c.data_path in paths for c in _curves(act, slot)) or not _shared(act, slot, tree):
+                continue
+            new[act] = act.copy()
+            _throw(new[act])                                 # goes again when the material it is for does not stay
+        u.action = new[act]
+        if slot and u.action_slot_handle != slot:
+            u.action_slot = next(s for s in new[act].slots if s.handle == slot)
+
+
+def _move(tree, path, to):
+    """What plays on one input plays on another one from now on: keys and drivers. What played there before goes."""
+    ad = tree.animation_data
+    if ad is None or path == to or path not in animated(tree):
+        return
+    _own_curves(tree, {path, to})
+    for d in [d for d in ad.drivers if d.data_path == to]:
+        ad.drivers.remove(d)
+    for act, slot in {_plays(u) for u in _uses(ad)}:
+        for bag in _bags(act, slot):
+            here = [c for c in bag.fcurves if c.data_path == path]
+            if here:
+                for c in [c for c in bag.fcurves if c.data_path == to]:
+                    bag.fcurves.remove(c)
+                for c in here:
+                    c.data_path = to
+    for d in ad.drivers:
+        if d.data_path == path:
+            d.data_path = to
+
+
+def _neutral(m):
+    """Older Blender versions put this modifier on every new driver, it changes nothing."""
+    return m.type == "GENERATOR" and m.mode == "POLYNOMIAL" and m.poly_order == 1 and tuple(m.coefficients) == (0, 1) and not m.use_additive and not m.use_restricted_range and not m.use_influence
+
+
+def _ours(d):
+    """Is this driver the one from _follow, as it was made?"""
+    v = d.driver.variables
+    return (d.driver.type == "SUM" and len(v) == 1 and v[0].name == "v" and v[0].type == "SINGLE_PROP" and all(_neutral(m) for m in d.modifiers) and not d.mute
+            and v[0].targets[0].id_type in {"MATERIAL", "NODETREE"} and ".inputs[" in v[0].targets[0].data_path)
 
 
 def _follow(socket, source, owner, path):
@@ -169,6 +255,8 @@ def insert(tree, finish, origin=None, made=None):
     """Our Finish group in front of every surface shader. Shaders inside the user's groups get a private copy of that group."""
     made = {} if made is None else made
     moving, shaders = animated(tree), _targets(tree)          # before the output is unplugged
+    source = origin.node_tree if isinstance(origin, bpy.types.Material) else origin
+    there = animated(source) if source else set()
     with _quiet(tree):
         for n in shaders:
             g = tree.nodes.new("ShaderNodeGroup")
@@ -186,8 +274,10 @@ def insert(tree, finish, origin=None, made=None):
                     _route(tree, src, muted, i)
                 i.default_value = s.default_value
                 path = s.path_from_id("default_value")
-                if path in moving and origin is not None:
+                if path in moving and path in there and {x for x in _motion(tree) if x[0] == path} == {x for x in _motion(source) if x[0] == path}:
                     _follow(i, s, origin, "node_tree." + path if isinstance(origin, bpy.types.Material) else path)
+                elif path in moving:                         # keys or a driver the user set while the marks were on
+                    _move(tree, path, i.path_from_id("default_value"))
                 tree.links.new(g.outputs[ours], s)
         for n in list(tree.nodes):
             if n.type == "GROUP" and not _role(n) and _has_shader(n.node_tree):
@@ -381,21 +471,18 @@ def strip(tree):
 
 def _strip(tree, role):
     for g in [n for n in tree.nodes if _role(n) == role]:
-        for i in g.inputs:
-            if hasattr(i, "default_value"):
-                i.driver_remove("default_value")
-        moving = animated(tree)
+        for d in [d for d in (tree.animation_data.drivers if tree.animation_data else ()) if _ours(d) and d.data_path in {i.path_from_id("default_value") for i in g.inputs if hasattr(i, "default_value")}]:
+            tree.animation_data.drivers.remove(d)            # a driver of the user on our input goes back to the shader with it
         for name in [o.name for o in g.outputs]:
             o, i = g.outputs[name], g.inputs[name]
             src = (i.links[0].from_socket, i.links[0].is_muted) if i.is_linked else None
             for ln in list(o.links):
                 to = ln.to_socket
                 mine, theirs = (x.path_from_id("default_value") if hasattr(x, "default_value") else "" for x in (i, to))
-                if mine and mine in moving:
-                    for fc in _curve_owners(tree):
-                        if fc.data_path == mine:
-                            fc.data_path = theirs
-                elif mine and theirs not in moving and not i.is_linked and "Normal" not in name and not _same(i.default_value, to.default_value):
+                had = animated(tree)
+                if mine and theirs and i.type == to.type:
+                    _move(tree, mine, theirs)
+                if mine and (mine in had or theirs not in had) and not i.is_linked and "Normal" not in name and not _same(i.default_value, to.default_value):
                     if i.type == to.type:
                         to.default_value = i.default_value
                 if src:
@@ -412,7 +499,7 @@ def _strip_inner(tree):
         if t is None or t.get(TAG) != "inner":
             continue
         if t not in done:
-            mine = t.copy()                                  # another material may still use the marked one
+            mine = t.copy()                                # another material may still use the marked one
             strip(mine)
             src = mine.get("scuff_fx_from")
             if src is not None and same_tree(mine, src):
@@ -472,12 +559,13 @@ def sig_tree(tree, skip=()):
 
 
 def same_tree(a, b):
+    """a: what was marked, b: what it was made from. Keys that b has and a has not are no reason to keep a."""
     skip = animated(a) | animated(b)
-    return sig_tree(a, skip) == sig_tree(b, skip)
+    return sig_tree(a, skip) == sig_tree(b, skip) and _motion(a) <= _motion(b)
 
 
 def same_material(a, b):
-    return _props(a) == _props(b) and same_tree(a.node_tree, b.node_tree)
+    return _props(a) == _props(b) and _motion(a) <= _motion(b) and same_tree(a.node_tree, b.node_tree)
 
 
 # ---------------------------------------------------------------- one object

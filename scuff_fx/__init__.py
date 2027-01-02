@@ -411,8 +411,8 @@ class SCUFF_PT_main(bpy.types.Panel):
         l = st.layers[min(st.active, len(st.layers) - 1)]
         if l.look == "EDGE" and context.scene.render.engine != "CYCLES":
             col = box.column(align=True)
-            col.label(text="Edge Wear is made for Cycles.", icon="ERROR")
-            col.label(text="Other engines do not show it right.")
+            col.label(text="Edge Wear shows only in Cycles.", icon="ERROR")
+            col.label(text="Here the paint stays whole.")
         col = box.column(align=True)
         grains = l.look == "DUST"                             # they lie on top, the gloss of the surface has no part in them
         for p in ("amount", "size", "depth", "seed") if grains else ("amount", "size", "depth", "change", "seed"):

@@ -529,6 +529,12 @@ def _solid(g, sp, q):
     q = g.m("MULTIPLY_ADD", g.m("SUBTRACT", 1, real), .8, q)
     side = g.v("NORMALIZE", g.v("CROSS_PRODUCT", n, (.36, .48, .80)))
     other = g.v("CROSS_PRODUCT", n, side)
+    # EEVEE only looks at the screen: it answers the slanted looks below with a hit on flat faces too, and then the whole object is bare. So there nothing is, as with _thin.
+    # This node tells which engine it is: Cycles gives back a direction of length 1, EEVEE the one that went in.
+    long = g.add("ShaderNodeBevel", "EDGE.engine", samples=2)
+    g.put(long.inputs["Radius"], 0)
+    g.put(long.inputs["Normal"], g.times(n, 4))
+    cycles = g.m("LESS_THAN", g.v("LENGTH", long.outputs[0]), 2)
 
     def bare(q, asked):
         far = g.m("MULTIPLY", reach, g.m("ADD", g.step(q, 1.35, .92, .08, .36), g.step(q, .92, .78, 0, .26)))      # a strip along the edge, and where the paint was hit hard a chip far into the face
@@ -539,7 +545,7 @@ def _solid(g, sp, q):
             way = g.v("MULTIPLY_ADD", n, (.36,) * 3, g.v("MULTIPLY_ADD", side, (math.cos(a),) * 3, g.times(other, math.sin(a))))
             one = g.open(far if met is None else g.after(far, met), way, inside=True, samples=32)
             met = one if met is None else g.m("ADD", met, one)
-        return g.m("LESS_THAN", met, g.step(q, .80, .92, 2.93, 2.86))      # the strip asks for more than one hit, or every rounded side would be bare
+        return g.m("MULTIPLY", cycles, g.m("LESS_THAN", met, g.step(q, .80, .92, 2.93, 2.86)))      # the strip asks for more than one hit, or every rounded side would be bare
 
     out = bare(q, g.m("GREATER_THAN", real, 0))
     return out, bare(g.m("ADD", g.after(q, out), .06), out), reach
